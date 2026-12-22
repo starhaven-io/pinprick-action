@@ -36,7 +36,7 @@ printf '%s\n' "pinprick license fixture" > "${SANDBOX}/release/LICENSE"
 # Match the engine's release packaging command. GNU tar stores these members
 # as ./pinprick and ./LICENSE rather than normalizing away the leading ./.
 tar -czf "${SANDBOX}/archive.tar.gz" -C "${SANDBOX}/release" .
-tar -tzf "${SANDBOX}/archive.tar.gz" | grep -qxF './pinprick' || {
+tar -tzf "${SANDBOX}/archive.tar.gz" | grep -xF './pinprick' >/dev/null || {
     echo "FAIL download boundaries: fixture does not use the engine archive layout" >&2
     exit 1
 }
