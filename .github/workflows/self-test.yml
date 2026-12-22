@@ -361,7 +361,7 @@ jobs:
     permissions:
       contents: read
     # Direct mode: fork pull requests cannot upload SARIF; zizmor.yml uploads it from main.
-    uses: starhaven-io/.github/.github/workflows/reusable-zizmor.yml@30f916899e1ba3345d5c361d375a3441319ad97b # v2026.12.21.1
+    uses: starhaven-io/.github/.github/workflows/reusable-zizmor.yml@746939829a9b795660341940930b657bda98e5f4 # v2026.12.22.1
     with:
       advanced-security: false
       timeout-minutes: 10
