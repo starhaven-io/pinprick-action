@@ -10,7 +10,9 @@ When a starhaven-bot `chore/pin-pinprick-*` PR (bumping the `version` default
 in `action.yml` and `README.md`) merges to `main`, `release.yml` validates the
 bump contract, waits for the exact merge commit's push-triggered `Self-test`
 `conclusion` job to succeed, tags the next patch version, and creates the
-release. A failed, cancelled, missing, or timed-out conclusion blocks
+release. Its notes name the engine version, then list every pull request merged
+since the previous release, because the tag also ships any unreleased wrapper
+changes. A failed, cancelled, missing, or timed-out conclusion blocks
 publication. Non-gating preview jobs do not block a release. No manual step is
 involved.
 

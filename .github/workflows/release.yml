@@ -242,4 +242,5 @@ jobs:
             --repo "${REPOSITORY}" \
             --verify-tag \
             --title "${TAG}" \
-            --notes "Pins pinprick ${ENGINE_VERSION} as the default engine version."
+            --notes "Pins pinprick ${ENGINE_VERSION} as the default engine version." \
+            --generate-notes
