@@ -84,6 +84,7 @@ github_curl() {
         --connect-timeout 10
         --max-time 300
         --retry 3
+        --retry-all-errors
         --retry-delay 1
         -fsSL
         -o "${output}"
@@ -120,11 +121,10 @@ parse_release_metadata() {
     local metadata="${1}"
     local target="${2}"
 
-    if have python3; then
-        # Composite steps run from the scanned checkout, and a script read
-        # from stdin puts that directory first on sys.path. Isolated mode
-        # keeps a json.py or types.py at the repository root out of the parser.
-        python3 -I - "${metadata}" "${target}" <<'PY'
+    # Composite steps run from the scanned checkout, and a script read from
+    # stdin puts that directory first on sys.path. Isolated mode keeps a
+    # json.py or types.py at the repository root out of the parser.
+    python3 -I - "${metadata}" "${target}" <<'PY'
 import json
 import re
 import sys
@@ -178,64 +178,6 @@ for asset in assets:
 print(f"release does not contain {asset_name}", file=sys.stderr)
 sys.exit(1)
 PY
-        return
-    fi
-
-    if have node; then
-        node - "${metadata}" "${target}" <<'JS'
-const fs = require("fs");
-
-const [metadataPath, target] = process.argv.slice(2);
-let release;
-try {
-  release = JSON.parse(fs.readFileSync(metadataPath, "utf8"));
-} catch {
-  console.error("release metadata was not valid JSON");
-  process.exit(1);
-}
-if (!release || Array.isArray(release) || typeof release !== "object") {
-  console.error("release metadata must be an object");
-  process.exit(1);
-}
-const tag = release.tag_name || "";
-const match = typeof tag === "string" && /^v((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*))$/.exec(tag);
-if (!match) {
-  console.error("release metadata tag_name must be a canonical vX.Y.Z version");
-  process.exit(1);
-}
-const version = match[1];
-
-const assetName = `pinprick-${version}-${target}.tar.gz`;
-const expectedUrl = `https://github.com/starhaven-io/pinprick/releases/download/v${version}/${assetName}`;
-const assets = release.assets === undefined ? [] : release.assets;
-if (!Array.isArray(assets)) {
-  console.error("release metadata assets must be an array");
-  process.exit(1);
-}
-const asset = assets.find(
-  (entry) => entry && typeof entry === "object" && entry.name === assetName,
-);
-if (!asset) {
-  console.error(`release does not contain ${assetName}`);
-  process.exit(1);
-}
-if (typeof asset.digest !== "string" || !/^sha256:[0-9a-f]{64}$/.test(asset.digest)) {
-  console.error(`${assetName} did not include a sha256 digest`);
-  process.exit(1);
-}
-if (asset.browser_download_url !== expectedUrl) {
-  console.error(`${assetName} did not use the canonical GitHub release URL`);
-  process.exit(1);
-}
-
-console.log(version);
-console.log(expectedUrl);
-console.log(asset.digest.replace(/^sha256:/, ""));
-JS
-        return
-    fi
-
-    die "Installing pinprick requires python3 or node to parse GitHub release metadata"
 }
 
 sha256_file() {
@@ -431,8 +373,7 @@ install_pinprick() {
 # decodes artifact URIs and resolves them against the checkout it uploads.
 write_checkout_sarif() {
     local raw_file="${1}" prefix="${2}"
-    if have python3; then
-        python3 -I - "${raw_file}" "${prefix}" <<'PY'
+    python3 -I - "${raw_file}" "${prefix}" <<'PY'
 import json
 import sys
 from urllib.parse import quote
@@ -448,22 +389,6 @@ for run in report["runs"]:
 json.dump(report, sys.stdout, indent=2)
 print()
 PY
-    else
-        node - "${raw_file}" "${prefix}" <<'JS'
-const fs = require("fs");
-const [source, prefix] = process.argv.slice(2);
-const report = JSON.parse(fs.readFileSync(source, "utf8"));
-for (const run of report.runs) {
-  for (const result of run.results || []) {
-    for (const location of result.locations || []) {
-      const artifact = location.physicalLocation.artifactLocation;
-      artifact.uri = (prefix + artifact.uri).split("/").map(encodeURIComponent).join("/");
-    }
-  }
-}
-console.log(JSON.stringify(report, null, 2));
-JS
-    fi
 }
 
 publish_sarif() {
@@ -490,6 +415,7 @@ main() {
 
     have curl || die "Cannot install pinprick without curl"
     have tar || die "Cannot install pinprick without tar"
+    have python3 || die "Cannot install pinprick without python3; see the action's supported runners"
 
     local target raw_sarif workdir exitcode=0
     target="$(target_triple)"

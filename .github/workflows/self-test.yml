@@ -231,7 +231,10 @@ jobs:
       - name: Assert fail-on-findings behavior
         env:
           OUTCOME: ${{ steps.findings_fail.outcome }}
-        run: test "${OUTCOME}" = "failure"
+          EXIT_CODE: ${{ steps.findings_fail.outputs['exit-code'] }}
+        run: |
+          test "${OUTCOME}" = "failure"
+          test "${EXIT_CODE}" = "1"
 
       - name: Create repo-config fixture
         id: repo_config_fixture
