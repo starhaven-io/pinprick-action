@@ -62,6 +62,15 @@ exit 1
 SHIM
 chmod +x "${SHIMS}/gh"
 
+# Hosted runners ship /usr/bin/python3, so the missing-interpreter case needs
+# a PATH that provably lacks it.
+NO_PYTHON="${SANDBOX}/bin-nopython"
+mkdir -p "${NO_PYTHON}"
+cp "${SHIMS}/curl" "${NO_PYTHON}/curl"
+for tool in bash tar; do
+    ln -s "$(command -v "${tool}")" "${NO_PYTHON}/${tool}"
+done
+
 cat > "${SANDBOX}/release/pinprick" <<'PINPRICK'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -132,6 +141,8 @@ printf '{"tag_name":"v99.0.0","assets":{}}\n' > "${SANDBOX}/metadata-invalid-ass
 printf '{"tag_name":"v99.0.0","assets":[{"name":"pinprick-99.0.0-x86_64-unknown-linux-gnu.tar.gz","browser_download_url":"https://github.com/starhaven-io/pinprick/releases/download/v99.0.0/pinprick-99.0.0-x86_64-unknown-linux-gnu.tar.gz"}]}\n' \
     > "${SANDBOX}/metadata-no-digest.json"
 printf '{"tag_name":"v99.0.0-rc.1","assets":[]}\n' > "${SANDBOX}/metadata-prerelease.json"
+sed 's/"v99.0.0"/["v99.0.0"]/' "${SANDBOX}/metadata-match.json" > "${SANDBOX}/metadata-array-tag.json"
+sed 's/"v99.0.0"/"v99.0.0\\n"/' "${SANDBOX}/metadata-match.json" > "${SANDBOX}/metadata-newline-tag.json"
 
 mkdir -p "${SANDBOX}/release-missing"
 printf '%s\n' "not a pinprick archive" > "${SANDBOX}/release-missing/README"
@@ -428,9 +439,10 @@ expect_error_diagnostics_fenced() {
     echo "ok: every engine-error diagnostic stays inside the command fence without publishing SARIF"
 }
 
-expect_upload_before_failure() {
+expect_action_wiring() {
     ruby -ryaml - "${REPO_ROOT}/action.yml" <<'RUBY'
-      steps = YAML.load_file(ARGV.fetch(0)).fetch("runs").fetch("steps")
+      action = YAML.load_file(ARGV.fetch(0))
+      steps = action.fetch("runs").fetch("steps")
       upload = steps.index { |step| step["uses"].to_s.start_with?("github/codeql-action/upload-sarif@") }
       failure = steps.index { |step| step["if"].to_s.include?("inputs.fail-on-findings") }
       abort "FAIL step order: SARIF upload or fail-on-findings step not found" unless upload && failure
@@ -438,9 +450,17 @@ expect_upload_before_failure() {
       inputs = steps.fetch(upload).fetch("with")
       abort "FAIL upload uses a different SARIF file" unless inputs["sarif_file"] == "${{ steps.run-pinprick.outputs.sarif-file }}"
       abort "FAIL upload uses another checkout" unless inputs["checkout_path"] == "${{ steps.run-pinprick.outputs.checkout-path }}"
+      abort "FAIL upload ignores sarif-category" unless inputs["category"] == "${{ inputs.sarif-category }}"
+      findings_only = "${{ inputs.fail-on-findings == 'true' && steps.run-pinprick.outputs.exit-code == '1' }}"
+      abort "FAIL fail-on-findings is not limited to findings" unless steps.fetch(failure).fetch("if") == findings_only
+      environment = steps.find { |step| step["id"] == "run-pinprick" }.fetch("env")
+      (action.fetch("inputs").keys - ["sarif-category"]).each do |input|
+        variable = "PPA_#{input.upcase.tr("-", "_")}"
+        abort "FAIL #{input} does not reach action.sh as #{variable}" unless environment[variable] == "${{ inputs.#{input} }}"
+      end
 RUBY
 
-    echo "ok: SARIF upload precedes the fail-on-findings step"
+    echo "ok: every input reaches its step, and SARIF upload precedes a findings-only failure"
 }
 
 expect_error "invalid version" \
@@ -454,6 +474,10 @@ expect_error "non-canonical version" \
 expect_error "unsupported platform" \
     "pinprick does not support Windows" \
     RUNNER_OS="Windows"
+
+expect_error "missing python3" \
+    "Cannot install pinprick without python3; see the action's supported runners" \
+    PATH="${NO_PYTHON}"
 
 expect_error "metadata fetch" \
     "Could not fetch pinprick release metadata for '99.0.0'" \
@@ -474,6 +498,12 @@ expect_error "invalid release assets shape" \
 expect_error "release tag canonicalization" \
     "Could not resolve a pinprick 99.0.0 release asset for x86_64-unknown-linux-gnu" \
     SHIM_METADATA="${SANDBOX}/metadata-prerelease.json"
+
+for metadata_case in array-tag newline-tag; do
+    expect_error "release tag rejects ${metadata_case}" \
+        "Could not resolve a pinprick 99.0.0 release asset for x86_64-unknown-linux-gnu" \
+        SHIM_METADATA="${SANDBOX}/metadata-${metadata_case}.json"
+done
 
 expect_error "release digest required" \
     "Could not resolve a pinprick 99.0.0 release asset for x86_64-unknown-linux-gnu" \
@@ -528,7 +558,7 @@ expect_findings_succeed
 expect_sarif_withheld_on_error
 expect_error_diagnostics_fenced
 expect_success_sarif_stays_out_of_stderr
-expect_upload_before_failure
+expect_action_wiring
 
 expect_error "signal-style engine failure" \
     "pinprick audit errored with exit code 137" \

@@ -11,15 +11,12 @@ trap 'rm -rf "${SANDBOX}"' EXIT
 
 FULL_SHIMS="${SANDBOX}/bin"
 CURL_ONLY_SHIMS="${SANDBOX}/bin-nogh"
-NODE_SHIMS="${SANDBOX}/bin-node"
-mkdir -p "${FULL_SHIMS}" "${CURL_ONLY_SHIMS}" "${NODE_SHIMS}" "${SANDBOX}/release"
+mkdir -p "${FULL_SHIMS}" "${CURL_ONLY_SHIMS}" "${SANDBOX}/release"
 
 cat > "${SANDBOX}/release/pinprick" <<'PINPRICK'
 #!/usr/bin/env bash
 if [[ "${1:-}" == "--version" ]]; then
     echo "pinprick ${SHIM_BINARY_VERSION:-99.0.0}"
-elif [[ "${PPA_ADVANCED_SECURITY}" == true ]]; then
-    cat "${SHIM_SARIF}"
 fi
 exit 0
 PINPRICK
@@ -50,26 +47,6 @@ JSON
 }
 write_metadata 99.0.0 "${SANDBOX}/metadata.json"
 write_metadata 0.6.0 "${SANDBOX}/metadata-old.json"
-python3 - "${SANDBOX}" <<'PY'
-import json
-from pathlib import Path
-import sys
-
-root = Path(sys.argv[1])
-for label, tag in (("array-tag", ["v99.0.0"]), ("newline-tag", "v99.0.0\n")):
-    metadata = json.loads((root / "metadata.json").read_text())
-    metadata["tag_name"] = tag
-    (root / f"metadata-node-{label}.json").write_text(json.dumps(metadata))
-PY
-printf '{"tag_name":"v99.0.0-rc.1","assets":[]}\n' \
-    > "${SANDBOX}/metadata-node-prerelease.json"
-printf '{not-json\n' > "${SANDBOX}/metadata-node-invalid-json.json"
-printf '{"tag_name":"v99.0.0","assets":{}}\n' \
-    > "${SANDBOX}/metadata-node-invalid-assets.json"
-printf '{"tag_name":"v99.0.0","assets":[{"name":"pinprick-99.0.0-x86_64-unknown-linux-gnu.tar.gz","browser_download_url":"https://github.com/starhaven-io/pinprick/releases/download/v99.0.0/pinprick-99.0.0-x86_64-unknown-linux-gnu.tar.gz"}]}\n' \
-    > "${SANDBOX}/metadata-node-no-digest.json"
-printf '{"tag_name":"v99.0.0","assets":[{"name":"pinprick-99.0.0-x86_64-unknown-linux-gnu.tar.gz","browser_download_url":"https://example.invalid/pinprick.tar.gz","digest":"sha256:%s"}]}\n' \
-    "${ARCHIVE_SHA}" > "${SANDBOX}/metadata-node-wrong-url.json"
 
 cat > "${FULL_SHIMS}/curl" <<'SHIM'
 #!/usr/bin/env bash
@@ -102,7 +79,7 @@ chmod +x "${FULL_SHIMS}/curl"
 # provenance gap. Link in only the tools action.sh shells out to.
 cp "${FULL_SHIMS}/curl" "${CURL_ONLY_SHIMS}/curl"
 for tool in bash env cat cp rm ln tar gzip gunzip sed awk grep od mkdir mktemp chmod \
-    sleep sha256sum shasum python3 node; do
+    sleep sha256sum shasum python3; do
     tool_path="$(command -v "${tool}" 2>/dev/null)" || continue
     ln -sf "${tool_path}" "${CURL_ONLY_SHIMS}/${tool}"
 done
@@ -139,18 +116,6 @@ exit 1
 SHIM
 chmod +x "${FULL_SHIMS}/gh"
 
-cp "${FULL_SHIMS}/curl" "${NODE_SHIMS}/curl"
-cp "${FULL_SHIMS}/gh" "${NODE_SHIMS}/gh"
-for tool in bash env cat cp rm ln tar gzip gunzip sed awk grep od mkdir mktemp chmod \
-    sleep sha256sum shasum node git; do
-    tool_path="$(command -v "${tool}" 2>/dev/null)" || continue
-    ln -sf "${tool_path}" "${NODE_SHIMS}/${tool}"
-done
-if PATH="${NODE_SHIMS}" command -v python3 >/dev/null 2>&1; then
-    echo "FAIL harness setup: python3 is reachable from the node-only PATH" >&2
-    exit 1
-fi
-
 run_action() {
     rm -rf "${SANDBOX}/runner-temp"
     mkdir -p "${SANDBOX}/runner-temp"
@@ -168,7 +133,6 @@ run_action() {
         GITHUB_OUTPUT="${SANDBOX}/output" \
         SHIM_METADATA="${SANDBOX}/metadata.json" \
         SHIM_ARCHIVE="${SANDBOX}/archive.tar.gz" \
-        SHIM_SARIF="${REPO_ROOT}/test/fixtures/audit.sarif" \
         SHIM_GH_MODE="success" \
         SHIM_GH_ARGS_LOG="${SANDBOX}/gh-args" \
         SHIM_CURL_URL_LOG="${SANDBOX}/curl-urls" \
@@ -294,43 +258,6 @@ grep -qF -- "--source-ref refs/heads/main --deny-self-hosted-runners" \
         exit 1
     }
 echo "ok: attestation verification requires main and GitHub-hosted signing"
-
-expect_success "node metadata parser fallback succeeds" \
-    PATH="${NODE_SHIMS}" \
-    GITHUB_TOKEN="shim-token" \
-    PPA_STRICT_PROVENANCE="true"
-
-git init -q "${SANDBOX}/checkout"
-mkdir -p "${SANDBOX}/checkout/sub package"
-expect_success "node SARIF fallback rebases scan-relative filenames" \
-    PATH="${NODE_SHIMS}" \
-    PPA_ADVANCED_SECURITY="true" \
-    PPA_PATH="${SANDBOX}/checkout/sub package"
-sarif="$(sed -n 's/^sarif-file=//p' "${SANDBOX}/output")"
-cp "${sarif}" "${SANDBOX}/node.sarif"
-expect_success "python SARIF parser rebases the same report" \
-    PPA_ADVANCED_SECURITY="true" \
-    PPA_PATH="${SANDBOX}/checkout/sub package"
-sarif="$(sed -n 's/^sarif-file=//p' "${SANDBOX}/output")"
-python3 -I - "${SANDBOX}/node.sarif" "${sarif}" <<'PY'
-import json
-import sys
-from pathlib import Path
-
-node, python = (json.loads(Path(path).read_text(encoding="utf-8")) for path in sys.argv[1:])
-assert node == python
-location = node["runs"][0]["results"][0]["locations"][0]["physicalLocation"]
-assert location["artifactLocation"]["uri"] == "sub%20package/.github/workflows/build%20%231%2520.yml"
-PY
-
-for metadata_case in invalid-json invalid-assets prerelease no-digest wrong-url array-tag newline-tag; do
-    expect_error "node metadata parser rejects ${metadata_case}" \
-        "Could not resolve a pinprick 99.0.0 release asset for x86_64-unknown-linux-gnu" \
-        PATH="${NODE_SHIMS}" \
-        SHIM_METADATA="${SANDBOX}/metadata-node-${metadata_case}.json" \
-        GITHUB_TOKEN="shim-token" \
-        PPA_STRICT_PROVENANCE="true"
-done
 
 expect_error "invalid strict value is rejected" \
     "'strict-provenance' must be 'true' or 'false'" \

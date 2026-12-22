@@ -171,7 +171,9 @@ that runs pinprick.
 
 The action passes the workflow's `GITHUB_TOKEN` to pinprick so it can fetch and
 audit external action source when the job permissions allow it. Without a token,
-pinprick still scans local workflow `run:` blocks and local actions.
+pinprick still scans local workflow `run:` blocks and local actions. External
+actions without an audited-actions catalog verdict then make coverage incomplete
+and exit 2.
 
 ## Provenance verification
 
@@ -204,7 +206,7 @@ pinprick uses these exit codes:
 | --- | --- | --- |
 | `0` | Clean | Succeeds. |
 | `1` | Findings present | Succeeds by default; fails only with `fail-on-findings: true`. |
-| `2+` | Error | Fails. |
+| `2+` | Error or incomplete coverage | Fails; no clean verdict was produced. |
 
 In Advanced Security mode, SARIF upload happens before optional
 `fail-on-findings` failure so findings are still available in code scanning.

@@ -207,6 +207,14 @@ for log in "${SANDBOX}/api.log" "${SANDBOX}/asset.log"; do
 done
 echo "ok: API and asset downloads require HTTPS, including redirects"
 
+for log in "${SANDBOX}/api.log" "${SANDBOX}/asset.log"; do
+    grep -qxF -- "--retry-all-errors" "${log}" || {
+        echo "FAIL download boundaries: a dropped transfer is not retried (${log})" >&2
+        exit 1
+    }
+done
+echo "ok: API and asset downloads retry dropped transfers"
+
 for expectation in "${SANDBOX}/api.log:release.json" "${SANDBOX}/asset.log:pinprick.tar.gz"; do
     log="${expectation%%:*}"
     file="${expectation##*:}"

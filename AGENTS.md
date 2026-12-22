@@ -41,7 +41,8 @@ acknowledgement in `README.md` and `action.sh`.
   workspace-isolation checks for the install step.
 - `test/failure-annotations.sh`: hermetic shim harness asserting that
   action.sh failure paths emit visible `::error` annotations and that the
-  exit-code contract and SARIF-before-failure ordering hold.
+  exit-code contract, `action.yml` input wiring and SARIF-before-failure
+  ordering hold.
 - `test/strict-provenance.sh`: hermetic shim harness asserting fail-open and
   fail-closed provenance behavior.
 - `test/no-repo-config.sh`: hermetic shim harness asserting that the
