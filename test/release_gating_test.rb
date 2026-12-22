@@ -196,6 +196,23 @@ class ReleaseGatingTest < Minitest::Test
     end
   end
 
+  def test_engine_release_notes_name_the_engine_and_list_merged_changes
+    step = workflow("release.yml").fetch("jobs").fetch("release").fetch("steps")
+           .find { |item| item["name"] == "Create action release" }
+    log = File.join(@directory, "gh-arguments")
+    File.write(File.join(@bin, "gh"), "#!/bin/sh\n[ \"$2\" = create ] || exit 1\nprintf '%s\\0' \"$@\" > \"$SHIM_LOG\"\n")
+    _stdout, stderr, status = Open3.capture3(
+      { "PATH" => "#{@bin}:#{ENV.fetch('PATH')}", "SHIM_LOG" => log, "ENGINE_VERSION" => "1.2.4",
+        "REPOSITORY" => "example/project", "TAG" => "v0.0.2" }, "bash", "-euo", "pipefail", "-c", step.fetch("run"),
+      unsetenv_others: true
+    )
+    assert status.success?, stderr
+    arguments = File.read(log).split("\0")
+    assert_equal %w[release create v0.0.2], arguments.first(3)
+    assert_includes arguments.each_cons(2), ["--notes", "Pins pinprick 1.2.4 as the default engine version."]
+    assert_includes arguments, "--generate-notes"
+  end
+
   def test_self_test_push_runs_are_sha_scoped_and_cannot_be_cancelled
     assert_equal({ "group" => "self-test-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.sha }}",
                    "cancel-in-progress" => "${{ github.event_name == 'pull_request' }}" }, workflow("self-test.yml").fetch("concurrency"))
